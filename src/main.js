@@ -15,8 +15,14 @@ import {
   phoneBandsExpanded,
 } from "./bento.js";
 import { clear, h, icon, qs } from "./ui.js";
+import { SyncController } from "./sync-client.js";
+import {
+  sanitizeSyncEnvelope,
+  SYNC_THEMES,
+  SYNCED_SETTING_KEYS,
+} from "./sync.js";
 
-const THEMES = ["coral", "mint", "lavender", "sky", "rose"];
+const THEMES = SYNC_THEMES;
 const SPOT_INKS = ["coral", "marigold", "mint", "sky", "lavender"];
 const SEARCH_ENGINES = {
   g: { name: "Google", bang: ":g", url: "https://www.google.com/search?q=" },
@@ -30,6 +36,7 @@ const SEARCH_ENGINES = {
 };
 const DEFAULT_ENGINE = "https://www.google.com/search?q=";
 const EMPTY_GHOST_COUNT = 7;
+const SYNC_STORAGE_KEY = "nuwii_sync";
 
 const DEFAULT_SETTINGS = {
   theme: "coral",
@@ -55,6 +62,17 @@ let lastBoardLayoutKey = "";
 let resizeFrame = 0;
 let toastTimer = 0;
 let onboarding = { active: false, replay: false, step: 0 };
+let syncController = null;
+let syncState = {
+  user: null,
+  status: "local",
+  error: "",
+  pending: false,
+  lastSyncedAt: null,
+};
+let syncMeta = null;
+let lastDataSnapshot = null;
+let lastSettingsSnapshot = null;
 
 const root = document.documentElement;
 const onboardingEl = qs("#onboarding");
@@ -63,6 +81,7 @@ const boardEl = qs("#board");
 const categoryDialog = qs("#category-dialog");
 const settingsDialog = qs("#settings-dialog");
 const configDialog = qs("#config-dialog");
+const syncDialog = qs("#sync-dialog");
 const helpDialog = qs("#help-dialog");
 const linkDialog = qs("#link-dialog");
 const deleteDialog = qs("#delete-dialog");
@@ -144,7 +163,22 @@ function sanitizeSettings(raw = {}) {
 
 function saveSettings() {
   settings.lastActiveCategoryId = currentCategoryId;
+  const current = captureSyncedSettings();
+  let changed = false;
+  let timestamp = null;
+  for (const key of SYNCED_SETTING_KEYS) {
+    if (!lastSettingsSnapshot || lastSettingsSnapshot[key] !== current[key]) {
+      if (timestamp === null) timestamp = nextSyncTimestamp();
+      if (syncMeta) syncMeta.settingTimes[key] = timestamp;
+      changed = true;
+    }
+  }
   localStorage.setItem("nuwii_settings", JSON.stringify(settings));
+  lastSettingsSnapshot = current;
+  if (changed && syncMeta) {
+    persistSyncMeta();
+    markSyncDirty();
+  }
 }
 
 function loadSettings() {
@@ -166,6 +200,7 @@ function loadSettings() {
   } else {
     settings = sanitizeSettings(settings);
   }
+  return saved !== null;
 }
 
 function applySettings() {
@@ -188,8 +223,75 @@ function patchSettings(patch, options = {}) {
 }
 
 function saveData() {
+  const previous = lastDataSnapshot;
+  const current = captureDataSnapshot();
+  let changed = false;
+  let timestamp = null;
+  const stamp = () => {
+    if (timestamp === null) timestamp = nextSyncTimestamp();
+    return timestamp;
+  };
+
+  for (const [id, signature] of current.categorySigs) {
+    if (!previous || previous.categorySigs.get(id) !== signature) {
+      syncMeta.categoryTimes[id] = stamp();
+      delete syncMeta.tombstones.categories[id];
+      changed = true;
+    }
+  }
+  if (previous) {
+    for (const id of previous.categorySigs.keys()) {
+      if (current.categorySigs.has(id)) continue;
+      syncMeta.tombstones.categories[id] = stamp();
+      delete syncMeta.categoryTimes[id];
+      delete syncMeta.linkOrderUpdatedAt[id];
+      changed = true;
+    }
+  }
+
+  for (const [id, signature] of current.linkSigs) {
+    if (!previous || previous.linkSigs.get(id) !== signature) {
+      syncMeta.linkTimes[id] = stamp();
+      delete syncMeta.tombstones.links[id];
+      changed = true;
+    }
+  }
+  if (previous) {
+    for (const id of previous.linkSigs.keys()) {
+      if (current.linkSigs.has(id)) continue;
+      syncMeta.tombstones.links[id] = stamp();
+      delete syncMeta.linkTimes[id];
+      changed = true;
+    }
+  }
+
+  if (!previous || !sameIdOrder(previous.categoryOrder, current.categoryOrder)) {
+    syncMeta.categoryOrderUpdatedAt = stamp();
+    changed = true;
+  }
+  if (previous) {
+    const categoryIds = new Set([
+      ...Object.keys(previous.linkOrder),
+      ...Object.keys(current.linkOrder),
+    ]);
+    for (const categoryId of categoryIds) {
+      if (!current.categorySigs.has(categoryId)) continue;
+      if (
+        !sameIdOrder(previous.linkOrder[categoryId] ?? [], current.linkOrder[categoryId] ?? [])
+      ) {
+        syncMeta.linkOrderUpdatedAt[categoryId] = stamp();
+        changed = true;
+      }
+    }
+  }
+
   localStorage.setItem("nuwii_categories", JSON.stringify(categories));
   localStorage.setItem("nuwii_links", JSON.stringify(links));
+  lastDataSnapshot = current;
+  if (changed && syncMeta) {
+    persistSyncMeta();
+    markSyncDirty();
+  }
 }
 
 function loadData() {
@@ -243,6 +345,550 @@ function loadData() {
   currentCategoryId =
     categories.find((category) => category.id === savedActive)?.id ?? categories[0]?.id ?? null;
   return hadData;
+}
+
+// === SYNC STATE ===
+function createEmptySyncMeta() {
+  return {
+    version: 1,
+    lastTimestamp: 0,
+    settingTimes: {},
+    categoryTimes: {},
+    linkTimes: {},
+    tombstones: { categories: {}, links: {} },
+    categoryOrderUpdatedAt: 0,
+    linkOrderUpdatedAt: {},
+    lastSyncedAt: null,
+  };
+}
+
+function normalizeNumberMap(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+  const result = {};
+  for (const [key, value] of Object.entries(raw)) {
+    if (
+      typeof key === "string" &&
+      key.length > 0 &&
+      typeof value === "number" &&
+      Number.isFinite(value) &&
+      value >= 0
+    ) {
+      result[key] = value;
+    }
+  }
+  return result;
+}
+
+function normalizeSyncMeta(raw) {
+  const meta = createEmptySyncMeta();
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return meta;
+  meta.lastTimestamp =
+    typeof raw.lastTimestamp === "number" && Number.isFinite(raw.lastTimestamp) && raw.lastTimestamp >= 0
+      ? raw.lastTimestamp
+      : 0;
+  meta.settingTimes = normalizeNumberMap(raw.settingTimes);
+  meta.categoryTimes = normalizeNumberMap(raw.categoryTimes);
+  meta.linkTimes = normalizeNumberMap(raw.linkTimes);
+  const tombstones = raw.tombstones && typeof raw.tombstones === "object" ? raw.tombstones : {};
+  meta.tombstones = {
+    categories: normalizeNumberMap(tombstones.categories),
+    links: normalizeNumberMap(tombstones.links),
+  };
+  meta.categoryOrderUpdatedAt =
+    typeof raw.categoryOrderUpdatedAt === "number" &&
+    Number.isFinite(raw.categoryOrderUpdatedAt) &&
+    raw.categoryOrderUpdatedAt >= 0
+      ? raw.categoryOrderUpdatedAt
+      : 0;
+  meta.linkOrderUpdatedAt = normalizeNumberMap(raw.linkOrderUpdatedAt);
+  meta.lastSyncedAt =
+    typeof raw.lastSyncedAt === "number" && Number.isFinite(raw.lastSyncedAt) && raw.lastSyncedAt >= 0
+      ? raw.lastSyncedAt
+      : null;
+  return meta;
+}
+
+function persistSyncMeta() {
+  if (!syncMeta) return;
+  localStorage.setItem(SYNC_STORAGE_KEY, JSON.stringify(syncMeta));
+}
+
+function loadSyncMeta({ hadExisting = false } = {}) {
+  const rawText = localStorage.getItem(SYNC_STORAGE_KEY);
+  let parsed = null;
+  if (rawText) {
+    try {
+      parsed = JSON.parse(rawText);
+    } catch {
+      parsed = null;
+    }
+  }
+  syncMeta = normalizeSyncMeta(parsed);
+  const fallbackTime = hadExisting ? 1 : 0;
+  let changed = rawText === null || !parsed;
+
+  for (const key of SYNCED_SETTING_KEYS) {
+    if (!(key in syncMeta.settingTimes)) {
+      syncMeta.settingTimes[key] = fallbackTime;
+      changed = true;
+    }
+  }
+  for (const category of categories) {
+    if (!(category.id in syncMeta.categoryTimes)) {
+      syncMeta.categoryTimes[category.id] = fallbackTime;
+      changed = true;
+    }
+    if (!(category.id in syncMeta.linkOrderUpdatedAt)) {
+      syncMeta.linkOrderUpdatedAt[category.id] = fallbackTime;
+      changed = true;
+    }
+  }
+  for (const link of links) {
+    if (!(link.id in syncMeta.linkTimes)) {
+      syncMeta.linkTimes[link.id] = fallbackTime;
+      changed = true;
+    }
+  }
+  if (categories.length > 0 && syncMeta.categoryOrderUpdatedAt === 0) {
+    syncMeta.categoryOrderUpdatedAt = fallbackTime;
+    changed = true;
+  }
+
+  let maxTimestamp = syncMeta.lastTimestamp;
+  const consider = (value) => {
+    if (value > maxTimestamp) maxTimestamp = value;
+  };
+  Object.values(syncMeta.settingTimes).forEach(consider);
+  Object.values(syncMeta.categoryTimes).forEach(consider);
+  Object.values(syncMeta.linkTimes).forEach(consider);
+  Object.values(syncMeta.tombstones.categories).forEach(consider);
+  Object.values(syncMeta.tombstones.links).forEach(consider);
+  Object.values(syncMeta.linkOrderUpdatedAt).forEach(consider);
+  consider(syncMeta.categoryOrderUpdatedAt);
+  if (maxTimestamp !== syncMeta.lastTimestamp) {
+    syncMeta.lastTimestamp = maxTimestamp;
+    changed = true;
+  }
+  if (changed) persistSyncMeta();
+}
+
+function captureSyncedSettings() {
+  const snapshot = {};
+  for (const key of SYNCED_SETTING_KEYS) snapshot[key] = settings[key];
+  return snapshot;
+}
+
+function captureDataSnapshot() {
+  const categorySigs = new Map(
+    categories.map((category) => [
+      category.id,
+      JSON.stringify({ name: category.name, key: category.key ?? "" }),
+    ]),
+  );
+  const linkSigs = new Map(
+    links.map((link) => [
+      link.id,
+      JSON.stringify({
+        name: link.name,
+        url: link.url,
+        categoryId: link.categoryId,
+        key: link.key ?? "",
+        favorite: link.favorite ?? null,
+      }),
+    ]),
+  );
+  const categoryOrder = categories.map((category) => category.id);
+  const linkOrder = {};
+  for (const category of categories) {
+    linkOrder[category.id] = links
+      .filter((link) => link.categoryId === category.id)
+      .map((link) => link.id);
+  }
+  return { categorySigs, linkSigs, categoryOrder, linkOrder };
+}
+
+function sameIdOrder(left, right) {
+  if (left.length !== right.length) return false;
+  return left.every((value, index) => value === right[index]);
+}
+
+function nextSyncTimestamp() {
+  const now = Date.now();
+  syncMeta.lastTimestamp = Math.max(now, (syncMeta.lastTimestamp || 0) + 1);
+  return syncMeta.lastTimestamp;
+}
+
+function markSyncDirty() {
+  syncController?.markDirty();
+}
+
+function buildLocalEnvelope() {
+  const settingValues = {};
+  const settingTimes = {};
+  for (const key of SYNCED_SETTING_KEYS) {
+    const timestamp = syncMeta.settingTimes[key] ?? 0;
+    if (timestamp > 0) {
+      settingValues[key] = settings[key];
+      settingTimes[key] = timestamp;
+    }
+  }
+
+  const categoryIds = new Set(categories.map((category) => category.id));
+  const linkIds = new Set(links.map((link) => link.id));
+  const categoryTombstones = {};
+  for (const [id, timestamp] of Object.entries(syncMeta.tombstones.categories)) {
+    if (!categoryIds.has(id) || timestamp > (syncMeta.categoryTimes[id] ?? 0)) {
+      categoryTombstones[id] = timestamp;
+    }
+  }
+  const linkTombstones = {};
+  for (const [id, timestamp] of Object.entries(syncMeta.tombstones.links)) {
+    if (!linkIds.has(id) || timestamp > (syncMeta.linkTimes[id] ?? 0)) {
+      linkTombstones[id] = timestamp;
+    }
+  }
+
+  const linkOrders = {};
+  const linkOrderUpdatedAt = {};
+  for (const category of categories) {
+    linkOrders[category.id] = links
+      .filter((link) => link.categoryId === category.id)
+      .map((link) => link.id);
+    linkOrderUpdatedAt[category.id] = syncMeta.linkOrderUpdatedAt[category.id] ?? 0;
+  }
+
+  return sanitizeSyncEnvelope({
+    schema: 1,
+    settings: settingValues,
+    settingTimes,
+    categories: categories.map((category) => ({
+      id: category.id,
+      name: category.name,
+      key: category.key ?? "",
+      updatedAt: syncMeta.categoryTimes[category.id] ?? 0,
+    })),
+    links: links.map((link) => ({
+      id: link.id,
+      name: link.name,
+      url: link.url,
+      categoryId: link.categoryId,
+      key: link.key ?? "",
+      ...(link.favorite !== undefined && link.favorite !== null
+        ? { favorite: Number(link.favorite) }
+        : {}),
+      updatedAt: syncMeta.linkTimes[link.id] ?? 0,
+    })),
+    tombstones: { categories: categoryTombstones, links: linkTombstones },
+    categoryOrder: categories.map((category) => category.id),
+    categoryOrderUpdatedAt: syncMeta.categoryOrderUpdatedAt ?? 0,
+    linkOrders,
+    linkOrderUpdatedAt,
+  });
+}
+
+function orderedWithFallback(preferred, ids, updatedAtFor) {
+  const available = new Set(ids);
+  const seen = new Set();
+  const result = [];
+  for (const id of preferred || []) {
+    if (!available.has(id) || seen.has(id)) continue;
+    seen.add(id);
+    result.push(id);
+  }
+  const missing = ids
+    .filter((id) => !seen.has(id))
+    .sort((left, right) => {
+      const timeDiff = updatedAtFor(left) - updatedAtFor(right);
+      if (timeDiff) return timeDiff;
+      return left < right ? -1 : left > right ? 1 : 0;
+    });
+  result.push(...missing);
+  return result;
+}
+
+function maxTimestampInEnvelope(envelope) {
+  let max = envelope.categoryOrderUpdatedAt;
+  const consider = (value) => {
+    if (typeof value === "number" && value > max) max = value;
+  };
+  Object.values(envelope.settingTimes).forEach(consider);
+  envelope.categories.forEach((item) => consider(item.updatedAt));
+  envelope.links.forEach((item) => consider(item.updatedAt));
+  Object.values(envelope.tombstones.categories).forEach(consider);
+  Object.values(envelope.tombstones.links).forEach(consider);
+  Object.values(envelope.linkOrderUpdatedAt).forEach(consider);
+  return max;
+}
+
+function applySyncedEnvelope(envelope, info = {}) {
+  const normalized = sanitizeSyncEnvelope(envelope);
+  const wasOnboarding = onboarding.active && !onboarding.replay;
+  const categoryById = new Map(normalized.categories.map((category) => [category.id, category]));
+  const orderedCategoryIds = orderedWithFallback(
+    normalized.categoryOrder,
+    normalized.categories.map((category) => category.id),
+    (id) => categoryById.get(id)?.updatedAt ?? 0,
+  );
+  const nextCategories = orderedCategoryIds.map((id) => {
+    const category = categoryById.get(id);
+    return {
+      id: category.id,
+      name: category.name,
+      key: category.key || undefined,
+    };
+  });
+
+  const linkById = new Map(normalized.links.map((link) => [link.id, link]));
+  const nextLinks = [];
+  for (const category of nextCategories) {
+    const categoryLinks = normalized.links.filter((link) => link.categoryId === category.id);
+    const linkIdsForCategory = categoryLinks.map((link) => link.id);
+    const linkTimes = new Map(categoryLinks.map((link) => [link.id, link.updatedAt]));
+    const orderedLinkIds = orderedWithFallback(
+      normalized.linkOrders[category.id] ?? [],
+      linkIdsForCategory,
+      (id) => linkTimes.get(id) ?? 0,
+    );
+    for (const id of orderedLinkIds) {
+      const link = linkById.get(id);
+      nextLinks.push({
+        id: link.id,
+        name: link.name,
+        url: link.url,
+        categoryId: link.categoryId,
+        key: link.key || undefined,
+        ...(link.favorite !== undefined ? { favorite: link.favorite } : {}),
+      });
+    }
+  }
+
+  categories = nextCategories;
+  links = nextLinks;
+  for (const key of SYNCED_SETTING_KEYS) {
+    if (Object.prototype.hasOwnProperty.call(normalized.settings, key)) {
+      settings[key] = normalized.settings[key];
+    }
+  }
+  settings = sanitizeSettings(settings);
+  const restoredOnboarding = wasOnboarding && categories.length > 0;
+  if (restoredOnboarding) settings.onboardingComplete = true;
+
+  syncMeta.settingTimes = { ...normalized.settingTimes };
+  syncMeta.categoryTimes = Object.fromEntries(
+    normalized.categories.map((category) => [category.id, category.updatedAt]),
+  );
+  syncMeta.linkTimes = Object.fromEntries(
+    normalized.links.map((link) => [link.id, link.updatedAt]),
+  );
+  syncMeta.tombstones = {
+    categories: { ...normalized.tombstones.categories },
+    links: { ...normalized.tombstones.links },
+  };
+  syncMeta.categoryOrderUpdatedAt = normalized.categoryOrderUpdatedAt;
+  syncMeta.linkOrderUpdatedAt = { ...normalized.linkOrderUpdatedAt };
+  syncMeta.lastTimestamp = Math.max(syncMeta.lastTimestamp, maxTimestampInEnvelope(normalized));
+  if (info.syncedAt) syncMeta.lastSyncedAt = info.syncedAt;
+
+  const categoryKeysBefore = new Map(categories.map((category) => [category.id, category.key ?? ""]));
+  const linkKeysBefore = new Map(links.map((link) => [link.id, link.key ?? ""]));
+  ensureKeys();
+  let keysChanged = false;
+  let keyTimestamp = null;
+  const keyStamp = () => {
+    if (keyTimestamp === null) keyTimestamp = nextSyncTimestamp();
+    return keyTimestamp;
+  };
+  for (const category of categories) {
+    if ((category.key ?? "") !== (categoryKeysBefore.get(category.id) ?? "")) {
+      syncMeta.categoryTimes[category.id] = keyStamp();
+      keysChanged = true;
+    }
+  }
+  for (const link of links) {
+    if ((link.key ?? "") !== (linkKeysBefore.get(link.id) ?? "")) {
+      syncMeta.linkTimes[link.id] = keyStamp();
+      keysChanged = true;
+    }
+  }
+
+  if (!categories.some((category) => category.id === currentCategoryId)) {
+    currentCategoryId =
+      categories.find((category) => category.id === settings.lastActiveCategoryId)?.id ??
+      categories[0]?.id ??
+      null;
+  }
+  if (expandedLinkId && !links.some((link) => link.id === expandedLinkId)) {
+    expandedLinkId = null;
+  }
+  settings.lastActiveCategoryId = currentCategoryId;
+
+  localStorage.setItem("nuwii_categories", JSON.stringify(categories));
+  localStorage.setItem("nuwii_links", JSON.stringify(links));
+  localStorage.setItem("nuwii_settings", JSON.stringify(settings));
+  persistSyncMeta();
+  lastDataSnapshot = captureDataSnapshot();
+  lastSettingsSnapshot = captureSyncedSettings();
+
+  applySettings();
+  syncEngineFromSettings();
+  syncSettingsControls();
+
+  if (restoredOnboarding) {
+    onboarding.active = false;
+    onboarding.replay = false;
+    onboardingEl.hidden = true;
+    appShell.hidden = false;
+    document.body.classList.remove("is-onboarding");
+    renderAll();
+    requestAnimationFrame(() => {
+      qs("#category-open").focus({ preventScroll: true });
+      showToast(
+        `Restored ${formatCount(links.length)} across ${categories.length} ${
+          categories.length === 1 ? "shelf" : "shelves"
+        }.`,
+        2400,
+      );
+    });
+  } else {
+    renderAll();
+    if (!["local", "auto", "poll", "focus", "local-race"].includes(info.reason)) {
+      showToast("Synced changes from another device.", 1700);
+    }
+  }
+  if (keysChanged) markSyncDirty();
+  renderSyncUi();
+}
+
+function handleSynced(info) {
+  if (info?.syncedAt) {
+    syncMeta.lastSyncedAt = info.syncedAt;
+    persistSyncMeta();
+  }
+  renderSyncUi();
+}
+
+function syncStatusLabel(status = syncState.status) {
+  if (!syncState.user) return syncState.error ? "Retry" : "Sync";
+  switch (status) {
+    case "idle":
+      return "Synced";
+    case "syncing":
+      return "Syncing";
+    case "pending":
+      return "Pending";
+    case "offline":
+      return "Offline";
+    case "error":
+      return "Retry";
+    default:
+      return "Sync";
+  }
+}
+
+function formatLastSync(timestamp) {
+  if (!timestamp) return "Not yet";
+  const seconds = Math.max(0, Math.floor((Date.now() - timestamp) / 1000));
+  if (seconds < 10) return "Just now";
+  if (seconds < 60) return `${seconds}s ago`;
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${minutes} min ago`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours}h ago`;
+  return new Date(timestamp).toLocaleDateString();
+}
+
+function renderSyncUi() {
+  if (!syncMeta) return;
+  const user = syncState.user;
+  const signedIn = Boolean(user);
+  const headerStatus = !signedIn ? (syncState.error ? "error" : "local") : syncState.status;
+  const label = syncStatusLabel(syncState.status);
+
+  const syncButton = qs("#sync-btn");
+  if (syncButton) {
+    syncButton.dataset.status = headerStatus;
+    syncButton.setAttribute(
+      "aria-label",
+      signedIn ? `Sync across devices: ${label}` : "Sync across devices",
+    );
+    syncButton.title = signedIn
+      ? `Sync across devices — ${label}`
+      : "Sync across devices";
+  }
+  const syncButtonLabel = qs("#sync-btn-label");
+  if (syncButtonLabel) syncButtonLabel.textContent = label;
+
+  const signedOutSection = qs("#sync-signed-out");
+  const signedInSection = qs("#sync-signed-in");
+  if (signedOutSection) signedOutSection.hidden = signedIn;
+  if (signedInSection) signedInSection.hidden = !signedIn;
+
+  const errorElement = qs("#sync-error");
+  if (errorElement) {
+    errorElement.textContent = syncState.error || "";
+    errorElement.hidden = !syncState.error;
+  }
+
+  const settingsCopy = qs("#settings-sync-copy");
+  if (settingsCopy) {
+    settingsCopy.textContent = signedIn
+      ? `Signed in as ${user.email || "Google account"} · ${label}`
+      : "Sync shelves, bookmarks, and preferences with Google.";
+  }
+
+  const onboardingSyncError = qs("#onboarding-sync-error");
+  if (onboardingSyncError) {
+    const message = onboarding.active && !signedIn ? syncState.error : "";
+    onboardingSyncError.textContent = message;
+    onboardingSyncError.hidden = !message;
+  }
+
+  if (signedIn) {
+    const displayName = user.name || user.email || "Google account";
+    const initial = displayName.trim().charAt(0).toUpperCase() || "G";
+    const avatar = qs("#sync-avatar");
+    if (avatar) avatar.textContent = initial;
+    const email = qs("#sync-email");
+    if (email) email.textContent = user.email || "Google account";
+    const name = qs("#sync-account-name");
+    if (name) {
+      name.textContent =
+        user.name || (syncState.status === "idle" ? "Synced across devices" : "Connected with Google");
+    }
+    const chip = qs("#sync-status-chip");
+    if (chip) {
+      chip.dataset.status = syncState.status;
+      chip.textContent = label;
+    }
+    const lastSync = qs("#sync-last");
+    if (lastSync) lastSync.textContent = formatLastSync(syncState.lastSyncedAt ?? syncMeta.lastSyncedAt);
+    const localCount = qs("#sync-local-count");
+    if (localCount) {
+      localCount.textContent = `${categories.length} ${
+        categories.length === 1 ? "shelf" : "shelves"
+      } · ${formatCount(links.length)}`;
+    }
+    const nowButton = qs("#sync-now-btn");
+    if (nowButton) nowButton.disabled = syncState.status === "syncing";
+    const deleteButton = qs("#sync-delete-btn");
+    if (deleteButton) deleteButton.disabled = syncState.status === "syncing";
+    const deleteConfirm = qs("#sync-delete-confirm");
+    if (deleteConfirm && syncState.status === "syncing") deleteConfirm.hidden = true;
+  } else {
+    const deleteConfirm = qs("#sync-delete-confirm");
+    if (deleteConfirm) deleteConfirm.hidden = true;
+  }
+}
+
+function openSyncDialog() {
+  renderSyncUi();
+  showDialog(syncDialog);
+  syncController?.flushPending();
+  renderSyncUi();
+  requestAnimationFrame(() => {
+    const target = syncState.user ? qs("#sync-now-btn") : qs("#sync-google-btn");
+    target?.focus();
+  });
 }
 
 // === HELPERS ===
@@ -1441,7 +2087,11 @@ function focusableInDialog(dialog) {
 
 function bindDialogPlumbing() {
   for (const dialog of allDialogs()) {
-    dialog.addEventListener("close", updateDialogState);
+    dialog.addEventListener("close", () => {
+      updateDialogState();
+      syncController?.flushPending();
+      renderSyncUi();
+    });
     dialog.addEventListener("click", (event) => {
       if (event.target === dialog) dialog.close();
     });
@@ -1499,8 +2149,15 @@ function renderOnboardingStep(options = {}) {
   qs("#onboarding-step-current").textContent = pad2(onboarding.step + 1);
   qs("#onboarding-step-total").textContent = pad2(total);
   qs("#onboarding-skip").textContent = onboarding.replay ? "Close" : "Skip setup";
+  const onboardingSync = qs("#onboarding-sync");
+  if (onboardingSync) onboardingSync.hidden = onboarding.replay;
   syncSettingsControls();
   setOnboardingError("");
+  const syncError = qs("#onboarding-sync-error");
+  if (syncError) {
+    syncError.textContent = "";
+    syncError.hidden = true;
+  }
   if (options.focus !== false) requestAnimationFrame(focusOnboardingHeading);
 }
 
@@ -1618,7 +2275,12 @@ function scheduleBoardCheck() {
 
 // === EVENTS ===
 function bindEvents() {
+  qs("#sync-btn").addEventListener("click", openSyncDialog);
   qs("#settings-btn").addEventListener("click", openSettingsDialog);
+  qs("#settings-sync-btn").addEventListener("click", () => {
+    settingsDialog.close();
+    openSyncDialog();
+  });
   qs("#config-btn").addEventListener("click", openConfigDialog);
   qs("#help-btn").addEventListener("click", () => {
     showDialog(helpDialog);
@@ -1729,6 +2391,58 @@ function bindEvents() {
   });
   qs("#onboarding-night").addEventListener("change", (event) => {
     patchSettings({ amoled: event.target.checked });
+  });
+
+  const startGoogleSignIn = async (onboardingButton) => {
+    const onboardingError = qs("#onboarding-sync-error");
+    if (onboardingError) {
+      onboardingError.textContent = "";
+      onboardingError.hidden = true;
+    }
+    if (onboardingButton) {
+      syncState = { ...syncState, error: "" };
+      renderSyncUi();
+    }
+    await syncController?.signIn();
+  };
+  qs("#onboarding-google-btn").addEventListener("click", () => startGoogleSignIn(true));
+  qs("#sync-google-btn").addEventListener("click", () => startGoogleSignIn(false));
+
+  qs("#sync-now-btn").addEventListener("click", async () => {
+    await syncController?.syncNow({ forceApply: true, reason: "manual" });
+    if (syncState.status === "idle") showToast("Desk synced.", 1400);
+  });
+  qs("#sync-signout-btn").addEventListener("click", async () => {
+    await syncController?.signOut();
+    const confirm = qs("#sync-delete-confirm");
+    if (confirm) confirm.hidden = true;
+    renderSyncUi();
+    showToast("Signed out. Local bookmarks kept.", 1800);
+  });
+  qs("#sync-delete-btn").addEventListener("click", () => {
+    const confirm = qs("#sync-delete-confirm");
+    if (!confirm) return;
+    confirm.hidden = false;
+    qs("#sync-delete-confirm-btn").focus();
+  });
+  qs("#sync-delete-cancel").addEventListener("click", () => {
+    const confirm = qs("#sync-delete-confirm");
+    if (confirm) confirm.hidden = true;
+    qs("#sync-delete-btn").focus();
+  });
+  qs("#sync-delete-confirm-btn").addEventListener("click", async () => {
+    const deleted = await syncController?.deleteCloud();
+    const confirm = qs("#sync-delete-confirm");
+    if (confirm) confirm.hidden = true;
+    if (deleted) {
+      syncMeta.lastSyncedAt = null;
+      persistSyncMeta();
+      renderSyncUi();
+      showToast("Cloud copy deleted. This device is local-only.", 2200);
+      qs("#sync-google-btn").focus();
+    } else {
+      renderSyncUi();
+    }
   });
 
   qs("#onboarding-next-0").addEventListener("click", () => {
@@ -1883,8 +2597,11 @@ const appContext = {
 function init() {
   bindDialogPlumbing();
   bindEvents();
-  loadSettings();
+  const hadSavedSettings = loadSettings();
   const hadData = loadData();
+  loadSyncMeta({ hadExisting: hadSavedSettings || hadData });
+  lastDataSnapshot = captureDataSnapshot();
+  lastSettingsSnapshot = captureSyncedSettings();
   applySettings();
 
   if (settings.onboardingComplete === false) {
@@ -1908,6 +2625,19 @@ function init() {
   if (!onboarding.active) {
     requestAnimationFrame(scheduleBoardCheck);
   }
+
+  syncController = new SyncController({
+    getEnvelope: buildLocalEnvelope,
+    applyEnvelope: applySyncedEnvelope,
+    onSynced: handleSynced,
+    onStateChange: (state) => {
+      syncState = state;
+      renderSyncUi();
+    },
+    canApply: () => !allDialogs().some((dialog) => dialog.open && dialog.id !== "sync-dialog"),
+  });
+  renderSyncUi();
+  syncController.start();
 }
 
 init();

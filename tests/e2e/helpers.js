@@ -35,6 +35,68 @@ export const demoSettings = {
   lastEngine: "https://www.google.com/search?q=",
 };
 
+export const demoUser = {
+  id: "user-42",
+  email: "paul@example.com",
+  name: "Paul",
+};
+
+function base64Url(value) {
+  return Buffer.from(JSON.stringify(value)).toString("base64url");
+}
+
+export function makeAuthSession(user = demoUser) {
+  const nowSec = Math.floor(Date.now() / 1000);
+  const expiresAt = (nowSec + 3600) * 1000;
+  const jwt = `${base64Url({ alg: "HS256", typ: "JWT" })}.${base64Url({
+    sub: user.id,
+    email: user.email,
+    exp: Math.floor(expiresAt / 1000),
+  })}.test`;
+  return {
+    jwt,
+    storage: {
+      url: "http://127.0.0.1:4174/.netlify/identity",
+      token: {
+        access_token: jwt,
+        token_type: "bearer",
+        expires_in: 3600,
+        expires_at: expiresAt,
+        refresh_token: `refresh-${user.id}`,
+      },
+      audience: "",
+      id: user.id,
+      email: user.email,
+      user_metadata: { full_name: user.name },
+      app_metadata: { provider: "google" },
+    },
+  };
+}
+
+export async function mockIdentityRoutes(context) {
+  await context.route("**/.netlify/identity/settings", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        autoconfirm: false,
+        disable_signup: false,
+        external: { google: true },
+      }),
+    }),
+  );
+  await context.route("**/.netlify/identity/logout", (route) =>
+    route.fulfill({ status: 200, contentType: "application/json", body: "{}" }),
+  );
+  await context.route("**/.netlify/identity/authorize**", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "text/html",
+      body: "<!doctype html><title>Google auth</title><h1>Google auth</h1>",
+    }),
+  );
+}
+
 export function makeSeed(overrides = {}) {
   const categories = overrides.categories ?? demoCategories;
   const links = overrides.links ?? demoLinks;
@@ -66,6 +128,30 @@ export async function openFresh(page) {
   await blockFavicons(page);
   await page.goto("/");
   await expect(page.locator("#onboarding")).toBeVisible();
+}
+
+export async function openWithAuth(page, options = {}) {
+  const seed = options.seed ?? makeSeed();
+  const user = options.user ?? demoUser;
+  const session = makeAuthSession(user);
+  await blockFavicons(page);
+  await page.goto("/");
+  await page.context().addCookies([
+    {
+      name: "nf_jwt",
+      value: session.jwt,
+      url: "http://127.0.0.1:4174",
+    },
+  ]);
+  await page.evaluate(
+    ({ values, gotrueUser }) => {
+      localStorage.clear();
+      for (const [key, value] of Object.entries(values)) localStorage.setItem(key, value);
+      localStorage.setItem("gotrue.user", JSON.stringify(gotrueUser));
+    },
+    { values: seed, gotrueUser: session.storage },
+  );
+  await page.reload();
 }
 
 export async function waitForToastToClear(page) {

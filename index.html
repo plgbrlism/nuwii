@@ -87,6 +87,13 @@
       <symbol id="icon-check" viewBox="0 0 24 24">
         <path d="m5 12 4.5 4.5L19 7" />
       </symbol>
+      <symbol id="icon-cloud" viewBox="0 0 24 24">
+        <path d="M7 18h10a4 4 0 0 0 .8-7.9A6 6 0 0 0 6.1 9.4 4.4 4.4 0 0 0 7 18Z" />
+        <path d="M12 9v5M9.5 11.5 12 9l2.5 2.5" />
+      </symbol>
+      <symbol id="icon-refresh" viewBox="0 0 24 24">
+        <path d="M20 11a8 8 0 0 0-14.5-4M4 4v4h4M4 13a8 8 0 0 0 14.5 4M20 20v-4h-4" />
+      </symbol>
     </svg>
 
     <a class="skip-link" href="#board-section">Skip to bookmarks</a>
@@ -128,6 +135,17 @@
                   <svg class="icon" aria-hidden="true"><use href="#icon-arrow-right"></use></svg>
                 </button>
               </div>
+              <div id="onboarding-sync" class="onboarding-sync">
+                <div class="onboarding-sync-copy">
+                  <strong>Already use nuwii on another device?</strong>
+                  <span>Restore your shelves and bookmarks with Google. No files to carry.</span>
+                </div>
+                <button id="onboarding-google-btn" class="btn btn-secondary btn-large" type="button">
+                  <span class="google-mark" aria-hidden="true">G</span>
+                  Continue with Google
+                </button>
+              </div>
+              <p id="onboarding-sync-error" class="form-error onboarding-sync-error" role="alert" hidden></p>
             </div>
 
             <div class="onboarding-panel" data-onboarding-step="1" hidden>
@@ -274,6 +292,19 @@
             <span class="brand-sub">bookmark desk</span>
           </div>
           <nav class="masthead-actions" aria-label="Desk controls">
+            <button
+              id="sync-btn"
+              class="tool-btn sync-btn"
+              type="button"
+              title="Sync across devices"
+              aria-haspopup="dialog"
+              aria-controls="sync-dialog"
+              data-status="local"
+            >
+              <svg class="icon" aria-hidden="true"><use href="#icon-cloud"></use></svg>
+              <span id="sync-btn-label">Sync</span>
+              <i class="sync-dot" aria-hidden="true"></i>
+            </button>
             <button id="settings-btn" class="tool-btn" type="button" title="Settings (Ctrl+,)">
               <svg class="icon" aria-hidden="true"><use href="#icon-settings"></use></svg>
               <span>Settings</span>
@@ -529,6 +560,17 @@
             </span>
           </label>
         </form>
+
+        <section class="settings-sync" aria-labelledby="settings-sync-label">
+          <div class="settings-sync-copy">
+            <h3 id="settings-sync-label" class="field-label">Across devices</h3>
+            <p id="settings-sync-copy">Sync shelves, bookmarks, and preferences with Google.</p>
+          </div>
+          <button id="settings-sync-btn" class="btn btn-secondary" type="button">
+            <svg class="icon" aria-hidden="true"><use href="#icon-cloud"></use></svg>
+            <span>Sync desk</span>
+          </button>
+        </section>
       </div>
     </dialog>
 
@@ -628,6 +670,97 @@
           <button id="replay-onboarding" class="btn btn-secondary" type="button">Replay introduction</button>
           <button class="btn btn-primary" type="button" data-close-dialog>Got it</button>
         </footer>
+      </div>
+    </dialog>
+
+    <dialog id="sync-dialog" class="modal" aria-labelledby="sync-title">
+      <div class="modal-card sync-card">
+        <header class="modal-head">
+          <div>
+            <p class="kicker">Cloud press</p>
+            <h2 id="sync-title" class="modal-title">Sync desk</h2>
+          </div>
+          <button class="modal-close" type="button" data-close-dialog aria-label="Close sync">
+            <svg class="icon" aria-hidden="true"><use href="#icon-x"></use></svg>
+          </button>
+        </header>
+        <p class="modal-lead">
+          Keep shelves, bookmarks, and preferences on every browser. This device stays local-first
+          and keeps working offline.
+        </p>
+
+        <section id="sync-signed-out" class="sync-auth" aria-label="Sign in to sync">
+          <div class="sync-cloud-card">
+            <span class="sync-cloud-icon" aria-hidden="true">
+              <svg class="icon"><use href="#icon-cloud"></use></svg>
+            </span>
+            <div class="sync-cloud-copy">
+              <strong>One desk. Every device.</strong>
+              <span>Open nuwii anywhere, continue with Google, and your links land in place.</span>
+            </div>
+          </div>
+          <ul class="sync-points">
+            <li>Auto-merges edits, additions, and removals.</li>
+            <li>Saves offline first, then catches up.</li>
+            <li>No passwords. No config files to carry.</li>
+          </ul>
+          <button id="sync-google-btn" class="btn btn-primary btn-large btn-block" type="button">
+            <span class="google-mark" aria-hidden="true">G</span>
+            Continue with Google
+          </button>
+          <p class="sync-fineprint">
+            Your bookmarks get a private cloud copy tied to your Google sign-in. Sign out anytime;
+            local bookmarks stay.
+          </p>
+        </section>
+
+        <section id="sync-signed-in" class="sync-account" aria-label="Sync account" hidden>
+          <div class="sync-account-card">
+            <span id="sync-avatar" class="sync-avatar" aria-hidden="true">P</span>
+            <div class="sync-account-copy">
+              <strong id="sync-email"></strong>
+              <span id="sync-account-name"></span>
+            </div>
+            <span id="sync-status-chip" class="sync-chip" data-status="idle">Synced</span>
+          </div>
+          <dl class="sync-stats">
+            <div>
+              <dt>Last sync</dt>
+              <dd id="sync-last">Just now</dd>
+            </div>
+            <div>
+              <dt>On this device</dt>
+              <dd id="sync-local-count">0 shelves · 0 bookmarks</dd>
+            </div>
+          </dl>
+          <div class="button-row sync-actions">
+            <button id="sync-now-btn" class="btn btn-primary" type="button">
+              <svg class="icon" aria-hidden="true"><use href="#icon-refresh"></use></svg>
+              Sync now
+            </button>
+            <button id="sync-signout-btn" class="btn btn-secondary" type="button">Sign out</button>
+            <button id="sync-delete-btn" class="btn btn-danger" type="button">
+              <svg class="icon" aria-hidden="true"><use href="#icon-trash"></use></svg>
+              Delete cloud copy
+            </button>
+          </div>
+          <div id="sync-delete-confirm" class="sync-danger-panel" hidden>
+            <p>
+              <strong>Delete the cloud copy?</strong> This signs this device out and removes synced
+              data from the cloud. Bookmarks on this device stay.
+            </p>
+            <div class="button-row">
+              <button id="sync-delete-cancel" class="btn btn-secondary btn-small" type="button">
+                Keep cloud copy
+              </button>
+              <button id="sync-delete-confirm-btn" class="btn btn-danger btn-small" type="button">
+                Delete cloud copy
+              </button>
+            </div>
+          </div>
+        </section>
+
+        <p id="sync-error" class="form-error sync-error" role="alert" hidden></p>
       </div>
     </dialog>
 

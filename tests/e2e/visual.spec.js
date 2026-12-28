@@ -10,7 +10,9 @@ async function settle(page) {
 }
 
 test.describe("visual states", () => {
-  test("board, peek, settings, empty, night, and onboarding snapshots", async ({ page }) => {
+  test("board, peek, settings, sync, empty, night, and onboarding snapshots", async ({
+    page,
+  }) => {
     await openSeeded(page);
     await settle(page);
     await expect(page).toHaveScreenshot("board.png", { fullPage: true });
@@ -25,6 +27,12 @@ test.describe("visual states", () => {
     await expect(page.locator("#settings-dialog")).toBeVisible();
     await settle(page);
     await expect(page).toHaveScreenshot("settings.png");
+    await page.keyboard.press("Escape");
+
+    await page.locator("#sync-btn").click();
+    await expect(page.locator("#sync-dialog")).toBeVisible();
+    await settle(page);
+    await expect(page).toHaveScreenshot("sync.png");
     await page.keyboard.press("Escape");
 
     await openSeeded(

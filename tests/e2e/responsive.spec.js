@@ -65,6 +65,12 @@ test.describe("mobile, dialogs, and accessibility", () => {
     expect(await smallTapTargets(page)).toEqual([]);
     await page.keyboard.press("Escape");
 
+    await page.locator("#settings-btn").click();
+    await page.locator("#settings-sync-btn").click();
+    await expect(page.locator("#sync-dialog")).toBeVisible();
+    expect(await smallTapTargets(page)).toEqual([]);
+    await page.keyboard.press("Escape");
+
     await page.locator("#add-btn").click();
     expect(await smallTapTargets(page)).toEqual([]);
   });
@@ -97,6 +103,17 @@ test.describe("mobile, dialogs, and accessibility", () => {
         await page.keyboard.press("Escape");
         await expect(page.locator(dialogSelector)).toBeHidden();
       }
+      await page.locator("#settings-btn").click();
+      await page.locator("#settings-sync-btn").click();
+      await expect(page.locator("#sync-dialog")).toBeVisible();
+      const syncBox = await page.locator("#sync-dialog .modal-card").boundingBox();
+      expect(syncBox.y).toBeGreaterThanOrEqual(0);
+      expect(syncBox.x).toBeGreaterThanOrEqual(0);
+      expect(syncBox.y + syncBox.height).toBeLessThanOrEqual(viewport.height + 1);
+      expect(syncBox.x + syncBox.width).toBeLessThanOrEqual(viewport.width + 1);
+      await assertNoHorizontalOverflow(page);
+      await page.keyboard.press("Escape");
+      await expect(page.locator("#sync-dialog")).toBeHidden();
       await assertNoClippedControls(page);
     }
   });
@@ -107,6 +124,7 @@ test.describe("mobile, dialogs, and accessibility", () => {
     await page.goto("/");
     await expect(page.locator("#onboarding")).toBeVisible();
     await assertNoHorizontalOverflow(page);
+    await assertNoClippedControls(page);
     await page.locator("#onboarding-next-0").click();
     await assertNoHorizontalOverflow(page);
     await page.locator("#onboarding-next-1").click();
