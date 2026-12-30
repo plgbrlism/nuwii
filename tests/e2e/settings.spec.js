@@ -161,7 +161,7 @@ test.describe("modal settings", () => {
     const markBorder = await page
       .locator("#app-shell .brand-mark")
       .evaluate((element) => getComputedStyle(element).borderColor);
-    expect(markBorder).toBe("rgb(255, 255, 255)");
+    expect(markBorder).toBe("rgb(17, 24, 39)");
     const paletteColors = [
       "rgb(90, 125, 90)",
       "rgb(58, 107, 107)",
@@ -186,6 +186,7 @@ test.describe("modal settings", () => {
     expect(favicon).toContain("#D9622B");
     expect(favicon).toContain("#FFFFFF");
     expect(favicon).toContain("#111827");
+    expect(favicon).toContain('stroke-width="6"');
     expect(favicon).toContain("scale(0.78)");
     expect(favicon).not.toMatch(/gradient|filter|opacity/i);
     await expect(page.locator(".brand-name, .brand-sub")).toHaveCount(0);
@@ -205,11 +206,11 @@ test.describe("modal settings", () => {
     expect(keycapSize).toBeGreaterThanOrEqual(26);
     await expect(page.locator("#github-btn")).toHaveAttribute(
       "href",
-      "https://github.com/plgbrlism",
+      "https://github.com/plgbrlism/nuwii/",
     );
     await expect(page.locator("#github-btn")).toHaveAttribute(
       "aria-label",
-      "plgbrlism on GitHub",
+      "plgbrlism/nuwii on GitHub",
     );
   });
 });
