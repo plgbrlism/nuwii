@@ -380,11 +380,15 @@ html[data-kb="off"] .empty-key-hint {
   width: 42px;
   height: 42px;
   padding: 2px;
-  border: 3px solid #FFFFFF;
+  border: 3px solid #111827;
   border-radius: 10px;
   background-color: var(--brand-bg, var(--spawn));
   box-shadow: 2px 2px 0 var(--line);
   transform: rotate(-5deg);
+}
+
+[data-amoled="true"] .brand-mark {
+  border-color: #FFFFFF;
 }
 
 .brand-glyph {
