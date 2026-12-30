@@ -49,7 +49,7 @@ test.describe("visual states", () => {
     await openSeeded(
       page,
       makeSeed({
-        settings: { theme: "mint", amoled: true },
+        settings: { theme: "moss", amoled: true },
       }),
     );
     await settle(page);

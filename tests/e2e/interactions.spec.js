@@ -23,6 +23,13 @@ async function mockExternal(context) {
       body: "<!doctype html><title>Mock Codeberg</title><h1>Codeberg</h1>",
     }),
   );
+  await context.route("https://reddit.com/**", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "text/html",
+      body: "<!doctype html><title>Mock Reddit</title><h1>Reddit</h1>",
+    }),
+  );
 }
 
 test.describe("pointer and keyboard actions", () => {
@@ -99,14 +106,31 @@ test.describe("pointer and keyboard actions", () => {
     await expect(page.locator("#settings-dialog")).toBeHidden();
   });
 
-  test("chord launch switches shelf then opens the link in the same window", async ({ page }) => {
+  test("plain link keys launch from the active shelf and missed keys do not poison the next launch", async ({
+    page,
+  }) => {
     await mockExternal(page.context());
     await openSeeded(page);
-    await page.keyboard.press("d");
-    await expect(page.locator("#toast")).toContainText("press a link key");
+    await expect(page.locator("#category-name")).toHaveText("Development");
+    await page.keyboard.press("z");
+    await expect(page.locator("#toast")).toContainText("No bookmark on Z");
     await page.keyboard.press("g");
     await page.waitForURL("https://github.com/");
     await expect(page).toHaveTitle("Mock GitHub");
+  });
+
+  test("Shift plus shelf key switches shelf without focus jump, then a link key launches", async ({
+    page,
+  }) => {
+    await mockExternal(page.context());
+    await openSeeded(page);
+    await expect(page.locator("#category-name")).toHaveText("Development");
+    await page.keyboard.press("Shift+S");
+    await expect(page.locator("#category-name")).toHaveText("Social");
+    await expect(page.locator("#category-open")).not.toBeFocused();
+    await page.keyboard.press("r");
+    await page.waitForURL("https://reddit.com/");
+    await expect(page).toHaveTitle("Mock Reddit");
   });
 
   test("Shift plus favorite digit opens a new tab while the desk stays put", async ({

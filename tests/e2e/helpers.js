@@ -25,7 +25,7 @@ export const demoLinks = [
 ];
 
 export const demoSettings = {
-  theme: "coral",
+  theme: "moss",
   amoled: false,
   showFavorites: true,
   keyboardDriven: true,

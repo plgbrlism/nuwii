@@ -18,8 +18,8 @@ test.describe("first-run onboarding", () => {
 
     await page.locator("#onboarding-next-0").click();
     await expect(page.locator("#onboarding-step-current")).toHaveText("02");
-    await page.locator("#onboarding .ink-choice:has(input[value='mint'])").click();
-    await expect(page.locator("html")).toHaveAttribute("data-theme", "mint");
+    await page.locator("#onboarding .ink-choice:has(input[value='pond'])").click();
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "pond");
 
     await page.locator(".switch-row--onboarding").click();
     await expect(page.locator("html")).toHaveAttribute("data-amoled", "true");
@@ -39,11 +39,11 @@ test.describe("first-run onboarding", () => {
     await expect(page.locator("#category-name")).toHaveText("Daily");
     await expect(page.locator(".tile[data-link-id]")).toHaveCount(1);
     await expect(page.locator(".tile-name")).toHaveText("GitHub");
-    await expect(page.locator("html")).toHaveAttribute("data-theme", "mint");
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "pond");
 
     const stored = await page.evaluate(() => JSON.parse(localStorage.getItem("nuwii_settings")));
     expect(stored.onboardingComplete).toBe(true);
-    expect(stored.theme).toBe("mint");
+    expect(stored.theme).toBe("pond");
 
     await page.reload();
     await expect(page.locator("#onboarding")).toBeHidden();
@@ -56,7 +56,7 @@ test.describe("first-run onboarding", () => {
     await page.locator("#onboarding-skip").click();
     await expect(page.locator("#app-shell")).toBeVisible();
     await expect(page.locator("#category-name")).toHaveText("Bookmarks");
-    await expect(page.locator(".tile--empty .empty-title")).toHaveText("Nothing pinned here yet.");
+    await expect(page.locator(".tile--empty .empty-title")).toHaveText("No bookmarks yet.");
     await expect(page.locator(".tile--ghost")).toHaveCount(6);
     await assertNoHorizontalOverflow(page);
 

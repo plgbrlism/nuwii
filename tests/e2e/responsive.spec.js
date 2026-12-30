@@ -57,10 +57,6 @@ test.describe("mobile, dialogs, and accessibility", () => {
     expect(await smallTapTargets(page)).toEqual([]);
     await page.keyboard.press("Escape");
 
-    await page.locator("#config-btn").click();
-    expect(await smallTapTargets(page)).toEqual([]);
-    await page.keyboard.press("Escape");
-
     await page.locator("#help-btn").click();
     expect(await smallTapTargets(page)).toEqual([]);
     await page.keyboard.press("Escape");
@@ -87,7 +83,6 @@ test.describe("mobile, dialogs, and accessibility", () => {
       await page.waitForTimeout(120);
       for (const [openSelector, dialogSelector] of [
         ["#settings-btn", "#settings-dialog"],
-        ["#config-btn", "#config-dialog"],
         ["#help-btn", "#help-dialog"],
         ["#category-open", "#category-dialog"],
         ["#add-btn", "#link-dialog"],

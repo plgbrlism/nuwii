@@ -224,7 +224,7 @@ test.describe("cloud sync", () => {
     await expect(page.locator("#category-name")).toHaveText("Social");
     await expect(page.locator(".tile-name")).toHaveText(["Reddit"]);
     await expect(page.locator(".tile-hit")).toHaveAttribute("target", "_blank");
-    await expect(page.locator("html")).toHaveAttribute("data-theme", "mint");
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "moss");
     await expect(page.locator("#sync-btn")).toHaveAttribute("data-status", "idle");
 
     await page.locator("#category-open").click();
@@ -392,8 +392,8 @@ test.describe("cloud sync", () => {
     await expect(page.locator("#sync-error")).toBeHidden();
     await expect(page.locator("#sync-status-chip")).toHaveText("Synced");
     await expect(page.locator(".tile-name", { hasText: "Remote Read" })).toBeVisible();
-    await expect(page.locator("html")).toHaveAttribute("data-theme", "sky");
-    await expect(page.locator("#sync-local-count")).toContainText("16 links");
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "pond");
+    await expect(page.locator("#sync-local-count")).toContainText("16 bookmarks");
   });
 
   test("failed sync stays local, shows the error, and succeeds on retry", async ({

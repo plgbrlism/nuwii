@@ -27,26 +27,38 @@ test.describe("bento board and tabless navigation", () => {
     }
   });
 
-  test("desktop and phone layouts use mixed spans", async ({ page }, testInfo) => {
+  test("desktop uses a uniform 3-column card grid and phone uses 2 columns", async ({
+    page,
+  }, testInfo) => {
     await openSeeded(page);
     const isPhone = testInfo.project.name === "mobile-chromium";
-    if (isPhone) {
-      const widths = await page.evaluate(() =>
-        [...document.querySelectorAll(".tile:not(.tile--ghost) .tile-paper")].map(
-          (el) => Math.round(el.getBoundingClientRect().width),
-        ),
-      );
-      expect(new Set(widths).size).toBeGreaterThan(1);
-    } else {
-      const spans = await page.evaluate(() =>
-        [...document.querySelectorAll(".tile[data-link-id]")].map((el) => {
-          const style = getComputedStyle(el);
-          return `${style.gridColumnEnd}/${style.gridRowEnd}`;
-        }),
-      );
-      expect(new Set(spans).size).toBeGreaterThan(1);
-      await expect(page.locator(".tile--wide, .tile--tall, .tile--large")).not.toHaveCount(0);
-    }
+    const layout = await page.evaluate(() => {
+      const board = document.querySelector("#board");
+      const columns = getComputedStyle(board).gridTemplateColumns.split(" ").filter(Boolean).length;
+      const tiles = [...document.querySelectorAll(".tile[data-link-id]")].map((tile) => {
+        const rect = tile.getBoundingClientRect();
+        return {
+          left: Math.round(rect.left),
+          top: Math.round(rect.top),
+          width: Math.round(rect.width),
+          height: Math.round(rect.height),
+        };
+      });
+      return {
+        columns,
+        widths: [...new Set(tiles.map((tile) => tile.width))],
+        heights: [...new Set(tiles.map((tile) => tile.height))],
+        firstRowCount: tiles.filter((tile) => tile.top === tiles[0].top).length,
+        firstRowColumns: new Set(
+          tiles.filter((tile) => tile.top === tiles[0].top).map((tile) => tile.left),
+        ).size,
+      };
+    });
+    expect(layout.columns).toBe(isPhone ? 2 : 3);
+    expect(layout.firstRowCount).toBe(isPhone ? 2 : 3);
+    expect(layout.firstRowColumns).toBe(isPhone ? 2 : 3);
+    expect(layout.widths).toHaveLength(1);
+    expect(layout.heights).toHaveLength(1);
   });
 
   test("category index replaces tabs and supports filtering, selection, and creation", async ({

@@ -1,4 +1,3 @@
-import fs from "node:fs";
 import { expect, test } from "@playwright/test";
 import {
   blockFavicons,
@@ -90,7 +89,7 @@ test.describe("bookmark and shelf editing", () => {
     await studyRow.locator(".category-row-delete").click();
     await expect(page.locator("#category-dialog")).toBeHidden();
     await expect(page.locator("#delete-dialog")).toBeVisible();
-    await expect(page.locator("#delete-message")).toContainText("3 links");
+    await expect(page.locator("#delete-message")).toContainText("3 bookmarks");
     await page.locator("#delete-confirm").click();
     await page.locator("#category-dialog").waitFor({ state: "visible" });
     await expect(page.locator("#category-list")).not.toContainText("Study");
@@ -103,70 +102,6 @@ test.describe("bookmark and shelf editing", () => {
     expect(stored.categories).toHaveLength(2);
     expect(stored.links).toHaveLength(12);
     await expect(page.locator(".tile[data-link-id]")).toHaveCount(7);
-  });
-
-  test("export downloads valid JSON and import replaces data, filters bad links, and reports bad JSON", async ({
-    page,
-  }) => {
-    await openSeeded(page);
-    await page.locator("#config-btn").click();
-    const [download] = await Promise.all([
-      page.waitForEvent("download"),
-      page.locator("#config-download").click(),
-    ]);
-    expect(download.suggestedFilename()).toBe("nuwii.config.json");
-    const path = await download.path();
-    const exported = JSON.parse(fs.readFileSync(path, "utf8"));
-    expect(exported.categories).toHaveLength(3);
-    expect(exported.links).toHaveLength(15);
-    expect(exported.settings.launchMode).toBe("same");
-    await expect(page.locator("#config-stats")).toContainText("15");
-
-    const imported = {
-      version: "2.0",
-      settings: { theme: "sky", launchMode: "new", onboardingComplete: false },
-      categories: [{ id: "c1", name: "Imported", key: "I" }],
-      links: [
-        {
-          id: "l1",
-          name: "Example",
-          url: "example.org",
-          categoryId: "c1",
-          key: "E",
-          favorite: 7,
-        },
-        {
-          id: "bad",
-          name: "Unsafe",
-          url: "javascript:alert(1)",
-          categoryId: "c1",
-          key: "U",
-        },
-        {
-          id: "orphan",
-          name: "Orphan",
-          url: "https://orphan.example",
-          categoryId: "missing",
-          key: "O",
-        },
-      ],
-    };
-    await page.locator(".config-paste summary").click();
-    await page.locator("#config-text").fill(JSON.stringify(imported));
-    await page.locator("#config-import").click();
-    await expect(page.locator("#config-dialog")).toBeHidden();
-    await expect(page.locator("#category-name")).toHaveText("Imported");
-    await expect(page.locator(".tile-name")).toHaveText("Example");
-    await expect(page.locator("html")).toHaveAttribute("data-theme", "sky");
-    await expect(page.locator(".tile-hit")).toHaveAttribute("target", "_blank");
-
-    await page.locator("#config-btn").click();
-    await page.locator("#config-text").fill("{bad json");
-    await page.locator("#config-import").click();
-    await expect(page.locator("#toast")).toContainText("Import failed");
-    await expect(page.locator("#config-dialog")).toBeVisible();
-    await page.keyboard.press("Escape");
-    await expect(page.locator("#category-name")).toHaveText("Imported");
   });
 
   test("corrupt storage and unsafe stored URLs do not crash or render", async ({ page }) => {
@@ -210,7 +145,7 @@ test.describe("bookmark and shelf editing", () => {
     expect(errors).toEqual([]);
   });
 
-  test("old configs keep working and derive missing launcher keys", async ({ page }) => {
+  test("old stored settings keep working and derive missing launcher keys", async ({ page }) => {
     const legacy = {
       ...makeSeed({
         categories: demoCategories,
@@ -226,14 +161,9 @@ test.describe("bookmark and shelf editing", () => {
     };
     await openSeeded(page, legacy);
     await expect(page.locator("#favorites-section")).toBeHidden();
-    await page.locator("#config-btn").click();
-    const [download] = await Promise.all([
-      page.waitForEvent("download"),
-      page.locator("#config-download").click(),
-    ]);
-    const exported = JSON.parse(fs.readFileSync(await download.path(), "utf8"));
-    expect(exported.settings.showFavorites).toBe(false);
-    expect(exported.settings.launchMode).toBe("same");
-    expect(exported.settings.theme).toBe("lavender");
+    const stored = await page.evaluate(() => JSON.parse(localStorage.getItem("nuwii_settings")));
+    expect(stored.showFavorites).toBe(false);
+    expect(stored.launchMode).toBe("same");
+    expect(stored.theme).toBe("belly");
   });
 });
