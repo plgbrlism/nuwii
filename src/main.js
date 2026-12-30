@@ -4,26 +4,26 @@ import "@fontsource/ibm-plex-mono/600.css";
 
 import { KeyboardEngine } from "./keyboard.js";
 import {
-  bentoBands,
   bentoBandsExpanded,
-  expandedSpan,
   flattenBands,
   GRID_GAP,
   gridColumnsFor,
   MIN_TILE_WIDTH,
-  phoneBands,
   phoneBandsExpanded,
 } from "./bento.js";
 import { clear, h, icon, qs } from "./ui.js";
 import { SyncController } from "./sync-client.js";
-import {
-  sanitizeSyncEnvelope,
-  SYNC_THEMES,
-  SYNCED_SETTING_KEYS,
-} from "./sync.js";
+import { normalizeTheme, sanitizeSyncEnvelope, SYNCED_SETTING_KEYS } from "./sync.js";
 
-const THEMES = SYNC_THEMES;
-const SPOT_INKS = ["coral", "marigold", "mint", "sky", "lavender"];
+const PALETTE = ["moss", "pond", "belly", "spawn", "mist"];
+const ACCENT_INK = {
+  moss: "#ffffff",
+  pond: "#ffffff",
+  belly: "#111827",
+  spawn: "#111827",
+  mist: "#111827",
+};
+const MAX_BOARD_COLUMNS = 3;
 const SEARCH_ENGINES = {
   g: { name: "Google", bang: ":g", url: "https://www.google.com/search?q=" },
   d: { name: "DuckDuckGo", bang: ":d", url: "https://duckduckgo.com/?q=" },
@@ -37,9 +37,10 @@ const SEARCH_ENGINES = {
 const DEFAULT_ENGINE = "https://www.google.com/search?q=";
 const EMPTY_GHOST_COUNT = 7;
 const SYNC_STORAGE_KEY = "nuwii_sync";
+const BRAND_COLOR_KEY = "brand_color_step";
 
 const DEFAULT_SETTINGS = {
-  theme: "coral",
+  theme: "moss",
   amoled: false,
   showFavorites: true,
   keyboardDriven: true,
@@ -80,7 +81,6 @@ const appShell = qs("#app-shell");
 const boardEl = qs("#board");
 const categoryDialog = qs("#category-dialog");
 const settingsDialog = qs("#settings-dialog");
-const configDialog = qs("#config-dialog");
 const syncDialog = qs("#sync-dialog");
 const helpDialog = qs("#help-dialog");
 const linkDialog = qs("#link-dialog");
@@ -147,7 +147,7 @@ function sanitizeSettings(raw = {}) {
   for (const key of Object.keys(DEFAULT_SETTINGS)) {
     if (raw[key] !== undefined) merged[key] = raw[key];
   }
-  merged.theme = THEMES.includes(merged.theme) ? merged.theme : DEFAULT_SETTINGS.theme;
+  merged.theme = normalizeTheme(merged.theme) ?? DEFAULT_SETTINGS.theme;
   merged.amoled = merged.amoled === true;
   merged.showFavorites = merged.showFavorites !== false;
   merged.keyboardDriven = merged.keyboardDriven !== false;
@@ -209,6 +209,19 @@ function applySettings() {
   root.dataset.kb = settings.keyboardDriven ? "on" : "off";
   const meta = qs('meta[name="theme-color"]');
   if (meta) meta.setAttribute("content", settings.amoled ? "#0b0b0c" : "#fff9ec");
+}
+
+function rotateBrandColor() {
+  let index;
+  try {
+    const saved = Number.parseInt(sessionStorage.getItem(BRAND_COLOR_KEY) ?? "", 10);
+    const current = Number.isInteger(saved) ? saved : -1;
+    index = (current + 1) % PALETTE.length;
+    sessionStorage.setItem(BRAND_COLOR_KEY, String(index));
+  } catch {
+    index = Math.floor(Math.random() * PALETTE.length);
+  }
+  root.style.setProperty("--brand-bg", `var(--${PALETTE[index]})`);
 }
 
 function patchSettings(patch, options = {}) {
@@ -833,7 +846,7 @@ function renderSyncUi() {
   if (settingsCopy) {
     settingsCopy.textContent = signedIn
       ? `Signed in as ${user.email || "Google account"} · ${label}`
-      : "Sync shelves, bookmarks, and preferences with Google.";
+      : "Sync shelves, bookmarks, and settings with Google.";
   }
 
   const onboardingSyncError = qs("#onboarding-sync-error");
@@ -901,7 +914,7 @@ function getActiveLinks() {
 }
 
 function formatCount(count) {
-  return `${count} ${count === 1 ? "link" : "links"}`;
+  return `${count} ${count === 1 ? "bookmark" : "bookmarks"}`;
 }
 
 function pad2(value) {
@@ -973,7 +986,12 @@ function serviceIcon(link) {
 function paletteFor(categoryId) {
   let hash = 0;
   for (const char of String(categoryId)) hash = (hash * 31 + char.codePointAt(0)) >>> 0;
-  return SPOT_INKS[hash % SPOT_INKS.length];
+  return PALETTE[hash % PALETTE.length];
+}
+
+function accentVars(accent) {
+  const key = PALETTE.includes(accent) ? accent : "moss";
+  return `--tile-accent:var(--${key});--tile-on-accent:${ACCENT_INK[key]}`;
 }
 
 function targetProps(url, forceNew = false) {
@@ -1028,15 +1046,15 @@ function renderFavorites() {
   section.hidden = false;
   for (const link of favorites) {
     const category = categories.find((item) => item.id === link.categoryId);
-    const accent = category ? paletteFor(category.id) : "coral";
+    const accent = category ? paletteFor(category.id) : "moss";
     list.append(
       h(
         "a",
         {
           class: "fav-chip",
           ...targetProps(link.url),
-          style: `--tile-accent:var(--spot-${accent})`,
-          title: `Press ${link.favorite} to launch ${link.name}`,
+          style: accentVars(accent),
+          title: `Open ${link.name} with ${link.favorite}`,
           "data-favorite": String(link.favorite),
         },
         h("kbd", { class: "keycap keycap--fav", text: String(link.favorite) }),
@@ -1053,26 +1071,12 @@ function boardGeometry() {
   const style = getComputedStyle(boardEl);
   const padding = Number.parseFloat(style.paddingLeft) || 24;
   const gap = Number.parseFloat(style.columnGap) || GRID_GAP;
-  const columns = gridColumnsFor(width, MIN_TILE_WIDTH);
-  const cell = Math.max(1, (width - 2 * padding - gap * (columns - 1)) / columns);
-  return { width, gap, columns, cell };
-}
-
-function expandedSpanForBoard(columns, cell, gap) {
-  return expandedSpan(columns, window.innerHeight, cell, gap);
+  const columns = Math.min(MAX_BOARD_COLUMNS, gridColumnsFor(width, MIN_TILE_WIDTH));
+  return { width, gap, columns };
 }
 
 function layoutKeyFor(geometry, activeLinks, expandedIndex) {
-  if (expandedIndex < 0) return `${geometry.columns}:none`;
-  const [cols, rows] = expandedSpanForBoard(geometry.columns, geometry.cell, geometry.gap);
-  return `${geometry.columns}:${cols}x${rows}:${activeLinks.length}`;
-}
-
-function spanKind(cols, rows) {
-  if (cols > 1 && rows > 1) return "large";
-  if (cols > 1) return "wide";
-  if (rows > 1) return "tall";
-  return "small";
+  return `${geometry.columns}:${expandedIndex}:${activeLinks.length}`;
 }
 
 function focusKeyFor(el) {
@@ -1167,7 +1171,7 @@ function compactTileContent(link, category) {
       "data-focus": `cover:${link.id}`,
       "aria-label": `Open ${link.name} (${domainFor(link.url)})`,
       title: `Open ${link.name}`,
-      style: `--tile-accent:var(--spot-${categoryAccent})`,
+      style: accentVars(categoryAccent),
     }),
     head,
     body,
@@ -1256,20 +1260,15 @@ function expandedTileContent(link, category, tileIndex) {
     h("span", {
       class: "expanded-accent-bar",
       "aria-hidden": "true",
-      style: `--tile-accent:var(--spot-${accent})`,
+      style: accentVars(accent),
     }),
   ];
 }
 
-function createLinkTile(link, cell, activeLinks, category) {
+function createLinkTile(link, activeLinks, category) {
   const expanded = expandedLinkId === link.id;
-  const kind = spanKind(cell.cols, cell.rows);
   const accent = paletteFor(category.id);
-  const style = [
-    `grid-column:${cell.gridCol} / span ${cell.cols}`,
-    `grid-row:${cell.gridRow} / span ${cell.rows}`,
-    `--tile-accent:var(--spot-${accent})`,
-  ].join(";");
+  const style = accentVars(accent);
 
   const paperClass = [
     "tile-paper",
@@ -1286,7 +1285,7 @@ function createLinkTile(link, cell, activeLinks, category) {
   return h(
     "article",
     {
-      class: `tile tile--${kind}${expanded ? " tile--expanded" : ""}`,
+      class: `tile tile--${expanded ? "large" : "small"}${expanded ? " tile--expanded" : ""}`,
       style,
       role: "listitem",
       "data-link-id": link.id,
@@ -1305,17 +1304,17 @@ function createLinkTile(link, cell, activeLinks, category) {
 function createEmptyTile(cell, columns, noCategories) {
   const paper = noCategories
     ? {
-        kicker: "No shelves yet",
-        title: "Start with a shelf.",
-        copy: "Shelves group your links. Create the first one, then pin a bookmark.",
+        kicker: "No shelves",
+        title: "Create a shelf.",
+        copy: "Shelves group bookmarks. Create the first shelf to start.",
         action: "add-category",
-        button: "Create category",
+        button: "Create shelf",
         iconName: "folder",
       }
     : {
-        kicker: "Empty sheet",
-        title: "Nothing pinned here yet.",
-        copy: "Pin a bookmark to this sheet. Or press + to add one from anywhere.",
+        kicker: "No bookmarks",
+        title: "No bookmarks yet.",
+        copy: "Add a bookmark to this shelf, or press + to add one.",
         action: "add-link",
         button: "Add bookmark",
         iconName: "plus",
@@ -1381,7 +1380,7 @@ function renderBoard(options = {}) {
   const previousFocus = options.focusKey ?? focusKeyFor(document.activeElement);
   const expandedIndex = activeLinks.findIndex((link) => link.id === expandedLinkId);
   const isEmpty = activeLinks.length === 0;
-  let bands;
+  let bands = null;
   let layoutKey;
 
   if (isEmpty) {
@@ -1395,41 +1394,23 @@ function renderBoard(options = {}) {
           });
     layoutKey = `empty:${geometry.columns}:${activeCategory ? activeCategory.id : "none"}`;
   } else {
-    const [spanCols, spanRows] =
-      expandedIndex >= 0
-        ? expandedSpanForBoard(geometry.columns, geometry.cell, geometry.gap)
-        : [0, 0];
-    const expanded =
-      expandedIndex >= 0
-        ? { itemIndex: expandedIndex, cols: spanCols, rows: spanRows }
-        : null;
-    if (geometry.columns === 2) {
-      bands = expanded
-        ? phoneBandsExpanded(activeLinks.length, expanded)
-        : phoneBands(activeLinks.length);
-    } else {
-      bands = expanded
-        ? bentoBandsExpanded(activeLinks.length, geometry.columns, expanded)
-        : bentoBands(activeLinks.length, geometry.columns);
-    }
     layoutKey = layoutKeyFor(geometry, activeLinks, expandedIndex);
   }
 
   lastBoardLayoutKey = layoutKey;
-  const { cells } = flattenBands(bands);
   const fragment = document.createDocumentFragment();
 
   if (isEmpty) {
+    const { cells } = flattenBands(bands);
     const cta = cells.get(0);
     if (cta) fragment.append(createEmptyTile(cta, geometry.columns, !activeCategory));
     for (let index = 1; index < EMPTY_GHOST_COUNT; index += 1) {
       const cell = cells.get(index);
       if (cell) fragment.append(createGhostTile(cell, index - 1));
     }
-  } else {
-    for (const [itemIndex, cell] of cells) {
-      const link = activeLinks[itemIndex];
-      if (link && activeCategory) fragment.append(createLinkTile(link, cell, activeLinks, activeCategory));
+  } else if (activeCategory) {
+    for (const link of activeLinks) {
+      fragment.append(createLinkTile(link, activeLinks, activeCategory));
     }
   }
 
@@ -1442,15 +1423,14 @@ function renderBoard(options = {}) {
 function renderCategoryHeader() {
   const category = getActiveCategory();
   const index = categories.findIndex((item) => item.id === currentCategoryId);
-  qs("#category-sheet").textContent = category ? `Sheet ${pad2(index + 1)}` : "No sheets";
-  qs("#category-name").textContent = category ? category.name : "No categories";
+  const accent = category ? paletteFor(category.id) : "moss";
+  qs("#category-sheet").textContent = category ? `Shelf ${pad2(index + 1)}` : "No shelves";
+  qs("#category-name").textContent = category ? category.name : "No shelves";
   qs("#category-count").textContent = formatCount(category ? getActiveLinks().length : 0);
   qs("#prev-category").disabled = categories.length < 2;
   qs("#next-category").disabled = categories.length < 2;
-  qs("#category-open").style.setProperty(
-    "--masthead-accent",
-    `var(--spot-${category ? paletteFor(category.id) : "coral"})`,
-  );
+  qs("#category-open").style.setProperty("--masthead-accent", `var(--${accent})`);
+  qs("#category-open").style.setProperty("--masthead-on-accent", ACCENT_INK[accent] || "#111827");
   qs("#board-heading").textContent = category ? `Bookmarks in ${category.name}` : "Bookmarks";
   boardEl.setAttribute("aria-label", category ? `${category.name} bookmarks` : "Bookmarks");
 }
@@ -1459,6 +1439,35 @@ function renderAll() {
   renderCategoryHeader();
   renderFavorites();
   renderBoard();
+  updateSettingsStats();
+}
+
+function updateSettingsStats() {
+  const container = qs("#settings-stats");
+  if (!container) return;
+  const favoriteSlots = new Set(
+    links
+      .filter(
+        (link) =>
+          link.favorite !== undefined &&
+          link.favorite !== null &&
+          Number.isInteger(Number(link.favorite)) &&
+          Number(link.favorite) >= 0 &&
+          Number(link.favorite) <= 9,
+      )
+      .map((link) => Number(link.favorite)),
+  );
+  const stats = [
+    [String(categories.length), "Shelves"],
+    [String(links.length), "Bookmarks"],
+    [`${favoriteSlots.size}/10`, "Favorites"],
+  ];
+  clear(container);
+  for (const [value, label] of stats) {
+    container.append(
+      h("div", { class: "stat" }, h("strong", { text: value }), h("span", { text: label })),
+    );
+  }
 }
 
 function toggleExpanded(linkId) {
@@ -1488,7 +1497,7 @@ function navigateCategory(direction) {
   const index = categories.findIndex((category) => category.id === currentCategoryId);
   if (index < 0) return;
   const next = categories[(index + direction + categories.length) % categories.length];
-  switchCategory(next.id, { focusMasthead: true });
+  switchCategory(next.id, { focusMasthead: false });
   showToast(`[ ${next.key} ] ${next.name}`, 900);
 }
 
@@ -1524,7 +1533,7 @@ function toggleEditMode() {
   document.body.classList.toggle("is-edit-mode", isEditMode);
   renderBoard();
   if (categoryDialog.open) renderCategoryList();
-  showToast(isEditMode ? "Edit mode on. Click a tile to edit it." : "Edit mode off.", 1600);
+  showToast(isEditMode ? "Edit mode on. Click a bookmark to edit it." : "Edit mode off.", 1600);
 }
 
 // === ENGINE ===
@@ -1570,7 +1579,7 @@ function renderCategoryList() {
   clear(list);
   qs("#category-dialog-note").textContent = `${categories.length} ${
     categories.length === 1 ? "shelf" : "shelves"
-  } · pick one, or open a new shelf below.`;
+  } · select a shelf or create one below.`;
 
   if (filtered.length === 0) {
     list.append(
@@ -1585,11 +1594,12 @@ function renderCategoryList() {
   for (const category of filtered) {
     const originalIndex = categories.findIndex((item) => item.id === category.id);
     const count = links.filter((link) => link.categoryId === category.id).length;
+    const accent = paletteFor(category.id);
     const row = h(
       "div",
       {
         class: `category-row${category.id === currentCategoryId ? " is-current" : ""}`,
-        style: `--row-accent:var(--spot-${paletteFor(category.id)})`,
+        style: `--row-accent:var(--${accent});--row-on-accent:${ACCENT_INK[accent]}`,
       },
       h(
         "button",
@@ -1606,7 +1616,7 @@ function renderCategoryList() {
           "span",
           { class: "category-row-copy" },
           h("strong", { text: category.name }),
-          h("small", { text: `${formatCount(count)} · ${category.id === currentCategoryId ? "current sheet" : "open sheet"}` }),
+          h("small", { text: `${formatCount(count)} · ${category.id === currentCategoryId ? "current shelf" : "shelf"}` }),
         ),
         h("kbd", { class: "keycap", text: category.key }),
       ),
@@ -1646,7 +1656,7 @@ function addCategoryFromForm() {
   const name = nameInput.value.trim();
   if (!name) {
     nameInput.focus();
-    showToast("Enter a category name.", 1600);
+    showToast("Enter a shelf name.", 1600);
     return null;
   }
   const taken = new Set(categories.map((category) => category.key));
@@ -1700,7 +1710,7 @@ function openLinkDialog(link = null) {
     return;
   }
   const editing = Boolean(link);
-  qs("#link-dialog-kicker").textContent = editing ? "Edit the pinned card" : "Pin a new link";
+  qs("#link-dialog-kicker").textContent = editing ? "Edit bookmark" : "New bookmark";
   qs("#link-dialog-title").textContent = editing ? "Edit bookmark" : "Add bookmark";
   qs("#link-submit").textContent = editing ? "Update bookmark" : "Save bookmark";
   qs("#link-id").value = link?.id ?? "";
@@ -1740,7 +1750,7 @@ function saveLinkFromForm() {
     return;
   }
   if (!categories.some((category) => category.id === categoryId)) {
-    setLinkFormError("Pick a category for this bookmark.");
+    setLinkFormError("Pick a shelf for this bookmark.");
     qs("#link-category").focus();
     return;
   }
@@ -1819,7 +1829,7 @@ function requestDelete(type, id, fromCatalog = false) {
     if (!link) return;
     pendingDelete = { type, id };
     qs("#delete-title").textContent = "Remove bookmark?";
-    qs("#delete-message").textContent = `“${link.name}” leaves this sheet and its shortcut is retired. Source config stays untouched until you export again.`;
+    qs("#delete-message").textContent = `“${link.name}” is removed from this shelf. Its key can be reused.`;
   } else {
     const category = categories.find((item) => item.id === id);
     if (!category) return;
@@ -1862,7 +1872,7 @@ function confirmDelete() {
   showToast("Shelf removed.", 1400);
 }
 
-// === SETTINGS / CONFIG ===
+// === SETTINGS ===
 function syncSettingsControls() {
   for (const [key, value] of Object.entries(settings)) {
     const input = settingsDialog.querySelector(`input[data-setting="${key}"]`);
@@ -1883,171 +1893,11 @@ function syncSettingsControls() {
 
 function openSettingsDialog() {
   syncSettingsControls();
+  updateSettingsStats();
   showDialog(settingsDialog);
   requestAnimationFrame(() => {
     settingsDialog.querySelector('input[name="theme"]:checked')?.focus();
   });
-}
-
-function currentConfig() {
-  return {
-    version: "2.0",
-    exportDate: new Date().toISOString(),
-    settings,
-    categories,
-    links,
-  };
-}
-
-function renderConfigStats() {
-  const stats = [
-    [categories.length, "Shelves"],
-    [links.length, "Bookmarks"],
-    [
-      links.filter((link) => link.favorite !== undefined && link.favorite !== null).length,
-      "Favorites",
-    ],
-  ];
-  const container = qs("#config-stats");
-  clear(container);
-  for (const [value, label] of stats) {
-    container.append(
-      h(
-        "div",
-        { class: "stat" },
-        h("strong", { text: String(value) }),
-        h("span", { text: label }),
-      ),
-    );
-  }
-}
-
-function openConfigDialog() {
-  renderConfigStats();
-  qs("#config-text").value = "";
-  showDialog(configDialog);
-  requestAnimationFrame(() => qs("#config-download").focus());
-}
-
-function downloadConfig() {
-  const blob = new Blob([JSON.stringify(currentConfig(), null, 2)], { type: "application/json" });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = "nuwii.config.json";
-  link.click();
-  URL.revokeObjectURL(url);
-  showToast("Config downloaded.", 1500);
-}
-
-async function copyConfig() {
-  try {
-    await navigator.clipboard.writeText(JSON.stringify(currentConfig(), null, 2));
-    showToast("Config copied.", 1500);
-  } catch {
-    showToast("Copy blocked by browser.", 1800);
-  }
-}
-
-function buildImportedConfig(parsed) {
-  if (!parsed || typeof parsed !== "object") throw new Error("Config must be a JSON object.");
-  if (!Array.isArray(parsed.categories) || !Array.isArray(parsed.links)) {
-    throw new Error("categories and links arrays are required.");
-  }
-  const nextCategories = [];
-  const categoryIds = new Set();
-  for (const raw of parsed.categories) {
-    if (!raw || typeof raw !== "object") continue;
-    const name = String(raw.name ?? "").trim();
-    if (!name) continue;
-    let id = String(raw.id ?? generateId());
-    if (categoryIds.has(id)) id = generateId();
-    categoryIds.add(id);
-    nextCategories.push({
-      id,
-      name,
-      key: String(raw.key ?? "").toUpperCase().replace(/[^A-Z]/g, "").charAt(0) || undefined,
-    });
-  }
-  const nextLinks = [];
-  const linkIds = new Set();
-  for (const raw of parsed.links) {
-    if (!raw || typeof raw !== "object") continue;
-    const name = String(raw.name ?? "").trim();
-    const categoryId = String(raw.categoryId ?? "");
-    if (!name || !categoryIds.has(categoryId)) continue;
-    let url;
-    try {
-      url = normalizeUrl(raw.url);
-    } catch {
-      continue;
-    }
-    let id = String(raw.id ?? generateId());
-    if (linkIds.has(id)) id = generateId();
-    linkIds.add(id);
-    const link = {
-      id,
-      name,
-      url,
-      categoryId,
-      key: String(raw.key ?? "").toUpperCase().replace(/[^A-Z]/g, "").charAt(0) || undefined,
-    };
-    if (raw.favorite !== undefined && raw.favorite !== null) {
-      const favorite = Number(raw.favorite);
-      if (Number.isInteger(favorite) && favorite >= 0 && favorite <= 9) link.favorite = favorite;
-    }
-    nextLinks.push(link);
-  }
-  if (parsed.categories.length > 0 && nextCategories.length === 0) {
-    throw new Error("No valid categories found.");
-  }
-  const importedSettings =
-    parsed.settings && typeof parsed.settings === "object" ? { ...parsed.settings } : {};
-  if (importedSettings.showFavorites === undefined && importedSettings.visibleWidgets) {
-    importedSettings.showFavorites = importedSettings.visibleWidgets.favorites === true;
-  }
-  const nextSettings = sanitizeSettings({
-    ...DEFAULT_SETTINGS,
-    ...importedSettings,
-    onboardingComplete: true,
-  });
-  return { categories: nextCategories, links: nextLinks, settings: nextSettings };
-}
-
-function importConfig(text) {
-  try {
-    const parsed = JSON.parse(String(text || "").trim());
-    const imported = buildImportedConfig(parsed);
-    categories = imported.categories;
-    links = imported.links;
-    settings = imported.settings;
-    ensureKeys();
-    currentCategoryId = categories[0]?.id ?? null;
-    expandedLinkId = null;
-    saveData();
-    saveSettings();
-    applySettings();
-    onboarding.active = false;
-    onboardingEl.hidden = true;
-    appShell.hidden = false;
-    document.body.classList.remove("is-onboarding");
-    closeAllDialogs();
-    syncEngineFromSettings();
-    syncSettingsControls();
-    renderAll();
-    qs("#category-open").focus({ preventScroll: true });
-    showToast("Configuration restored.", 1800);
-  } catch (error) {
-    showToast(`Import failed: ${error.message}`, 2600);
-  }
-}
-
-function importConfigFile(file) {
-  if (!file) return;
-  const reader = new FileReader();
-  reader.onload = () => importConfig(reader.result);
-  reader.onerror = () => showToast("Could not read that file.", 1800);
-  reader.readAsText(file);
 }
 
 // === DIALOG PLUMBING ===
@@ -2250,7 +2100,7 @@ function finishOnboarding(options = {}) {
   requestAnimationFrame(() => {
     qs("#category-open").focus({ preventScroll: true });
     showToast(
-      links.length > 0 ? "Desk ready. Try a quick key or click a tile." : "Empty sheet ready. Add your first bookmark.",
+      links.length > 0 ? "Bookmarks ready. Press a key or click a card." : "Shelf ready. Add a bookmark.",
       2200,
     );
   });
@@ -2281,7 +2131,6 @@ function bindEvents() {
     settingsDialog.close();
     openSyncDialog();
   });
-  qs("#config-btn").addEventListener("click", openConfigDialog);
   qs("#help-btn").addEventListener("click", () => {
     showDialog(helpDialog);
     requestAnimationFrame(() => helpDialog.querySelector("[data-close-dialog]")?.focus());
@@ -2410,7 +2259,7 @@ function bindEvents() {
 
   qs("#sync-now-btn").addEventListener("click", async () => {
     await syncController?.syncNow({ forceApply: true, reason: "manual" });
-    if (syncState.status === "idle") showToast("Desk synced.", 1400);
+    if (syncState.status === "idle") showToast("Bookmarks synced.", 1400);
   });
   qs("#sync-signout-btn").addEventListener("click", async () => {
     await syncController?.signOut();
@@ -2484,27 +2333,6 @@ function bindEvents() {
     showOnboarding({ replay: true });
   });
 
-  qs("#config-download").addEventListener("click", downloadConfig);
-  qs("#config-copy").addEventListener("click", copyConfig);
-  qs("#config-import").addEventListener("click", () =>
-    importConfig(qs("#config-text").value),
-  );
-  qs("#config-file").addEventListener("change", (event) =>
-    importConfigFile(event.target.files?.[0]),
-  );
-  const drop = qs("#config-drop");
-  drop.addEventListener("click", () => qs("#config-file").click());
-  drop.addEventListener("dragover", (event) => {
-    event.preventDefault();
-    drop.classList.add("is-dragover");
-  });
-  drop.addEventListener("dragleave", () => drop.classList.remove("is-dragover"));
-  drop.addEventListener("drop", (event) => {
-    event.preventDefault();
-    drop.classList.remove("is-dragover");
-    importConfigFile(event.dataTransfer?.files?.[0]);
-  });
-
   const enginePicker = qs("#engine-picker");
   qs("#engine-menu").addEventListener("click", (event) => {
     const option = event.target.closest(".engine-option");
@@ -2544,6 +2372,7 @@ const appContext = {
   isKeyboardDriven: () => settings.keyboardDriven !== false,
   isOnboardingActive: () => onboarding.active,
   isAnyDialogOpen,
+  getActiveCategoryId: () => currentCategoryId,
   getCategoryByKey: (key) =>
     categories.find((category) => String(category.key || "").toUpperCase() === String(key).toUpperCase()),
   getLinkByKey: (categoryId, key) =>
@@ -2554,7 +2383,7 @@ const appContext = {
     ),
   getFavoriteLink: (digit) => links.find((link) => Number(link.favorite) === Number(digit)),
   searchAllLinks,
-  switchCategory: (categoryId) => switchCategory(categoryId, { focusMasthead: true }),
+  switchCategory: (categoryId) => switchCategory(categoryId, { focusMasthead: false }),
   navigateCategory,
   openCategoryDialog,
   openSettingsDialog,
@@ -2595,6 +2424,7 @@ const appContext = {
 
 // === INIT ===
 function init() {
+  rotateBrandColor();
   bindDialogPlumbing();
   bindEvents();
   const hadSavedSettings = loadSettings();

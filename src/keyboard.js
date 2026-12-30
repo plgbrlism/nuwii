@@ -8,9 +8,6 @@ export class KeyboardEngine {
   constructor(app) {
     this.app = app;
     this.searchEngines = app.searchEngines;
-    this.activeCategoryKey = null;
-    this.chordTimeout = 0;
-    this.chordDuration = 2500;
     this.launchDelay = 140;
     this.searchInput = document.getElementById("search-input");
     this.searchForm = document.getElementById("search-form");
@@ -68,7 +65,6 @@ export class KeyboardEngine {
         event.preventDefault();
         target.blur();
       }
-      this.resetChord();
       return;
     }
 
@@ -123,78 +119,57 @@ export class KeyboardEngine {
 
     if (event.key === "ArrowLeft" || event.key === "h") {
       event.preventDefault();
-      this.resetChord();
       this.app.navigateCategory(-1);
       return;
     }
     if (event.key === "ArrowRight" || event.key === "l") {
       event.preventDefault();
-      this.resetChord();
       this.app.navigateCategory(1);
       return;
     }
 
-    if (event.key === "Backspace") {
-      if (this.activeCategoryKey) {
-        event.preventDefault();
-        this.resetChord();
-        this.showHud("Chord cancelled", 900);
-      }
-      return;
-    }
-
-    if (/^[0-9]$/.test(event.key)) {
-      const digit = Number(event.key);
-      const favorite = this.app.getFavoriteLink(digit);
+    const digit = /^[0-9]$/.test(event.key)
+      ? event.key
+      : /^Digit[0-9]$/.test(event.code || "")
+        ? event.code.slice(5)
+        : null;
+    if (digit !== null) {
+      const favorite = this.app.getFavoriteLink(Number(digit));
       if (favorite) {
         event.preventDefault();
-        this.showHud(`Launching ${favorite.name} [${digit}]`);
+        this.showHud(`Opening ${favorite.name} [${digit}]`);
         this.launchLink(favorite, { newTab: this.app.shouldUseNewTab(event) });
       }
       return;
     }
 
-    if (/^[a-zA-Z]$/.test(event.key)) {
-      event.preventDefault();
-      const pressedKey = event.key.toUpperCase();
+    const pressedKey = /^[a-zA-Z]$/.test(event.key)
+      ? event.key.toUpperCase()
+      : /^Key[A-Z]$/.test(event.code || "")
+        ? event.code.slice(3)
+        : null;
+    if (pressedKey === null) return;
+
+    event.preventDefault();
+    if (event.shiftKey) {
       const categoryByKey = this.app.getCategoryByKey(pressedKey);
-
-      if (!this.activeCategoryKey) {
-        if (categoryByKey) {
-          this.activeCategoryKey = pressedKey;
-          this.app.switchCategory(categoryByKey.id);
-          this.showHud(`[ ${pressedKey} ] ${categoryByKey.name} — press a link key`);
-          this.startChordTimeout();
-        } else {
-          this.showHud(`No shelf bound to ${pressedKey}`, 1000);
-        }
-        return;
-      }
-
-      const currentCategory = this.app.getCategoryByKey(this.activeCategoryKey);
-      if (!currentCategory) {
-        this.resetChord();
-        return;
-      }
-      const link = this.app.getLinkByKey(currentCategory.id, pressedKey);
-      if (link) {
-        this.showHud(`[ ${this.activeCategoryKey} → ${pressedKey} ] Launching ${link.name}`);
-        this.app.flashLinkCard(link.id);
-        this.launchLink(link, { newTab: this.app.shouldUseNewTab(event) });
-        this.resetChord();
-        return;
-      }
-
       if (categoryByKey) {
-        this.activeCategoryKey = pressedKey;
         this.app.switchCategory(categoryByKey.id);
-        this.showHud(`[ ${pressedKey} ] ${categoryByKey.name} — press a link key`);
-        this.startChordTimeout();
+        this.showHud(`[ ${pressedKey} ] ${categoryByKey.name}`);
       } else {
-        this.showHud(`[ ${this.activeCategoryKey} → ${pressedKey} ] No link on this key`, 1200);
-        this.resetChord();
+        this.showHud(`No shelf bound to Shift+${pressedKey}`, 1200);
       }
+      return;
     }
+
+    const link = this.app.getLinkByKey(this.app.getActiveCategoryId(), pressedKey);
+    if (link) {
+      this.showHud(`Opening ${link.name} [${pressedKey}]`);
+      this.app.flashLinkCard(link.id);
+      this.launchLink(link, { newTab: this.app.shouldUseNewTab(event) });
+      return;
+    }
+    this.showHud(`No bookmark on ${pressedKey}`, 1000);
   }
 
   launchLink(link, options = {}) {
@@ -208,18 +183,6 @@ export class KeyboardEngine {
     if (!this.searchInput) return;
     this.searchInput.focus();
     this.searchInput.select();
-  }
-
-  startChordTimeout() {
-    window.clearTimeout(this.chordTimeout);
-    this.chordTimeout = window.setTimeout(() => {
-      this.resetChord();
-    }, this.chordDuration);
-  }
-
-  resetChord() {
-    window.clearTimeout(this.chordTimeout);
-    this.activeCategoryKey = null;
   }
 
   showHud(text, autoHide = 1800) {
@@ -431,7 +394,7 @@ export class KeyboardEngine {
       return;
     }
     this.hideSuggestions();
-    this.showHud(`Launching ${item.link.name}...`, 1000);
+    this.showHud(`Opening ${item.link.name}...`, 1000);
     this.launchLink(item.link, { newTab });
   }
 
