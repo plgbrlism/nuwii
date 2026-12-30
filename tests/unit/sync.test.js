@@ -132,7 +132,7 @@ describe("sync envelope validation", () => {
     });
     expect(result.links.map((item) => item.id)).toEqual(["1", "2"]);
     expect(result.links[1].favorite).toBe(3);
-    expect(result.settings).toEqual({ theme: "mint", launchMode: "new" });
+    expect(result.settings).toEqual({ theme: "moss", launchMode: "new" });
     expect(result.settingTimes).toEqual({ theme: 12, launchMode: 14 });
   });
 });
@@ -170,7 +170,7 @@ describe("sync merge", () => {
     });
 
     const merged = mergeSyncEnvelopes(cloud, local);
-    expect(merged.settings).toEqual({ theme: "mint", launchMode: "new" });
+    expect(merged.settings).toEqual({ theme: "moss", launchMode: "new" });
     expect(merged.settingTimes).toEqual({ theme: 100, launchMode: 200 });
     expect(merged.categories.map((item) => item.id)).toEqual(["c1", "c3"]);
     expect(merged.categoryOrder).toEqual(["c3", "c1"]);

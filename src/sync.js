@@ -8,7 +8,21 @@ export const SYNCED_SETTING_KEYS = [
   "keyboardDriven",
   "launchMode",
 ];
-export const SYNC_THEMES = ["coral", "mint", "lavender", "sky", "rose"];
+export const SYNC_THEMES = ["moss", "pond", "belly", "spawn", "mist"];
+const THEME_ALIASES = {
+  coral: "spawn",
+  marigold: "belly",
+  mint: "moss",
+  sky: "pond",
+  lavender: "belly",
+  rose: "mist",
+};
+export function normalizeTheme(value) {
+  if (typeof value !== "string") return null;
+  const key = value.trim().toLowerCase();
+  if (SYNC_THEMES.includes(key)) return key;
+  return THEME_ALIASES[key] ?? null;
+}
 export const MAX_SYNC_PAYLOAD_BYTES = 256 * 1024;
 
 const MAX_CATEGORIES = 200;
@@ -99,7 +113,10 @@ function normalizeUrl(value) {
 }
 
 function normalizeSettingValue(key, value) {
-  if (key === "theme" && SYNC_THEMES.includes(value)) return value;
+  if (key === "theme") {
+    const theme = normalizeTheme(value);
+    if (theme) return theme;
+  }
   if (["amoled", "showFavorites", "keyboardDriven"].includes(key) && typeof value === "boolean") {
     return value;
   }
