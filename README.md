@@ -2,7 +2,7 @@
 
 Keyboard- and click-friendly bookmark manager. Group bookmarks into shelves, open them from a 3-column card grid, and sync the same shelves across browsers with Google.
 
-The logo is a small cartoonish graffiti `n` in white. The web SVG uses a Spawn background with a black box outline and a scaled-down white `n`; the in-page mark uses a white `n` with dark edge and white border, and picks the next background from Moss, Pond, Belly, Spawn, and Mist on each page load. There is no wordmark.
+The logo is a small cartoonish graffiti `n` in white. The web SVG uses a Spawn background with a thick black box outline and a scaled-down white `n`; the in-page mark uses a white `n` with dark edge and a theme-aware border (black on light, white on dark), and picks the next background from Moss, Pond, Belly, Spawn, and Mist on each page load. There is no wordmark.
 
 | Desktop | Phone |
 |---|---|
