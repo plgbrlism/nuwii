@@ -196,7 +196,7 @@ test.describe("modal settings", () => {
     await expect(footer).toContainText("open");
     await expect(footer).toContainText("search");
     await expect(footer).toContainText("shortcuts");
-    await expect(footer).toContainText("© 2026 plgbrlism");
+    await expect(footer).toContainText("© 2027 plgbrlism");
     const footerSize = await footer.evaluate((el) => Number.parseFloat(getComputedStyle(el).fontSize));
     const keycapSize = await footer
       .locator(".keycap")
